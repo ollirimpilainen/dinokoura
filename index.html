@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="fi"><head><meta charset="utf-8">
+<title>Dinokoura</title>
+<meta name="claude:search" content="Dinokoura on suomenkielinen koukkukonepeli (claw machine, crane game) selaimessa. Pelaaja ohjaa dinosauruksen kynsistä tehtyä kouraa kahdella napilla ja nostaa 3D-kaapista pehmodinoja tai munia ja fossiileja, kymmenen yritystä pelissä. Tulivuorimaisema, kokoelma, vaikeustasot ja päivän kone.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Grandstander:wght@400;600;700&display=swap">
+<style>
+:root{--ink:#14302d;--paper:#fdf3dc;--red:#17685f;--deep:#0f4a44;--sun:#ffb52e;--line:#d8c79c}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;color-scheme:light;background:#f7b267;color:var(--ink);font:400 16px/1.5 Grandstander,ui-rounded,system-ui,sans-serif;overflow:hidden;font-synthesis:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#bg,#cv{position:fixed;inset:0;width:100%;height:100%}
+#cv{pointer-events:none}
+#app{position:relative;height:100dvh;max-width:560px;margin:auto;display:flex;flex-direction:column;padding:10px 12px max(18px,env(safe-area-inset-bottom))}
+h1{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0}
+h2{margin:0;font-size:26px;line-height:1.15;font-weight:700;letter-spacing:-.01em}
+p{margin:0;text-wrap:pretty}
+#top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+#tries{display:flex;gap:4px;padding:0;margin:0 0 4px;list-style:none}
+#tries li{width:13px;height:13px;border-radius:50%;background:var(--red);border:2px solid var(--deep)}
+#tries li.used{background:transparent}
+#count{font-size:14px;line-height:1.2;font-weight:600;white-space:nowrap}
+#msg{height:46px;display:grid;place-items:center;text-align:center;font-weight:600;line-height:1.25;text-wrap:balance}
+#stage{flex:1;margin-inline:-12px}
+#pads{display:flex;gap:10px;margin-top:8px}
+button{font-family:inherit;font-size:16px;font-weight:600;line-height:1;color:inherit;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:3px solid #a3260c;outline-offset:3px}
+.btn{min-height:44px;padding:4px 16px 0;border-radius:12px;border:2px solid var(--deep);background:var(--paper);color:var(--deep)}
+.main{background:var(--red);color:#fff}
+.menu{display:flex;gap:6px}.menu .btn{width:44px;padding:0;display:grid;place-items:center}.menu svg{width:22px;height:22px}#bsnd .x,#bsnd.off .w{display:none}#bsnd.off .x{display:inline}
+.pad{flex:1;min-height:84px;border-radius:18px;border:3px solid var(--deep);background:var(--sun);color:var(--ink);box-shadow:0 6px 0 var(--deep);display:flex;align-items:center;justify-content:center;gap:10px;padding:4px 10px 0;touch-action:none;transition:transform .1s ease-out,box-shadow .1s ease-out}
+.pad svg{width:26px;height:26px;margin-top:-4px;flex:none}
+.pad.on{transform:translateY(5px);box-shadow:0 1px 0 var(--deep)}
+.pad:disabled{background:#e3cfa0;color:#4b5a50;box-shadow:0 2px 0 #7f8a6c;border-color:#7f8a6c;cursor:default}
+#pads.free{display:grid;grid-template-columns:repeat(4,minmax(0,54px)) minmax(0,1fr);gap:8px}
+#pads.free .pad{min-height:72px;padding:0;border-radius:14px}
+#pads.free .pad svg{margin:0}
+#view{position:fixed;border:3px solid var(--deep);border-radius:12px;pointer-events:none}
+#view span{position:absolute;top:3px;left:8px;font-size:13px;line-height:1.2}#view span+span{left:auto;right:8px}
+dialog{border:3px solid var(--deep);border-radius:22px;background:var(--paper);color:var(--ink);padding:20px;width:min(460px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto}
+h2:focus{outline:0}dialog::backdrop{background:rgb(12 40 37/.5)}
+dialog>*+*{margin-top:14px}
+fieldset{border:0;padding:0;margin-inline:0;margin-bottom:0}
+legend{font-weight:600;padding:0;margin-bottom:6px}
+.opts{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}
+.opts label{position:relative;cursor:pointer}
+.opts input{position:absolute;inset:0;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+.opts span{display:flex;align-items:center;justify-content:center;text-align:center;min-height:48px;padding:6px 8px 3px;border:2px solid var(--line);border-radius:12px;line-height:1.2}
+.opts input:checked+span{border-color:var(--deep);background:var(--red);color:#fff}
+.opts input:focus-visible+span{outline:3px solid #a3260c;outline-offset:2px}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.row .btn{flex:1;min-height:52px;white-space:nowrap}
+.set{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 8px;padding:0;margin-bottom:0;list-style:none;text-align:center;font-size:14px;line-height:1.25}
+.set img{width:84px;height:84px;display:block;margin:auto}
+.set .no img{filter:brightness(0);opacity:.22}
+#best{font-size:14px}
+.won{display:flex;flex-wrap:wrap;gap:4px}.won img{width:64px;height:64px}
+#err{position:fixed;inset:auto 16px 16px;background:var(--paper);padding:16px;border-radius:12px}
+#turn{display:none}
+@media(orientation:landscape) and (max-height:480px) and (pointer:coarse){#turn{position:fixed;inset:0;z-index:9;display:grid;place-items:center;background:var(--paper);font-weight:600}}
+</style></head><body>
+<svg id="bg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+<defs><linearGradient id="s" x2="0" y2="1"><stop stop-color="#ffd27d"/><stop offset=".6" stop-color="#ffc178"/><stop offset="1" stop-color="#f58a5e"/></linearGradient>
+<linearGradient id="w" x2="0" y2="1"><stop stop-color="#7cc4b4"/><stop offset="1" stop-color="#3f958b"/></linearGradient></defs>
+<path fill="#ffd27d" d="M0-900h1440V1H0z"/><path fill="url(#s)" d="M0 0h1440v600H0z"/><circle cx="300" cy="380" r="70" fill="#fff0c0"/>
+<g fill="#f3a083"><circle cx="1168" cy="196" r="34"/><circle cx="1210" cy="164" r="46"/><circle cx="1268" cy="130" r="58"/><circle cx="1346" cy="104" r="72"/><circle cx="1440" cy="92" r="86"/></g>
+<path fill="#a8503f" d="M780 600Q990 520 1090 270q18-16 40-6t44 0q24-8 38 8Q1290 500 1500 600z"/><path fill="#ee5a2c" d="M1090 270q18-16 40-6t44 0q24-8 38 8l20 60q-14 30-22-6-8 74-24 14-10-34-20 40-12 84-24-14-10-40-20-4-14 34-20-20z"/>
+<g fill="none" stroke="#7d3a35" stroke-width="7" stroke-linecap="round"><path d="M96 262q26-26 46 0 20-26 46 0"/><path d="M400 236q18-18 32 0 14-18 32 0"/></g>
+<path fill="url(#w)" d="M0 575h1440v200H0z"/><g fill="#d6f0dc" opacity=".6"><rect x="230" y="612" width="150" height="5" rx="2"/><rect x="262" y="636" width="92" height="5" rx="2"/><rect x="1040" y="640" width="180" height="5" rx="2"/><rect x="1100" y="664" width="90" height="5" rx="2"/></g><g id="trees"></g>
+<g id="dock"></g></svg>
+<canvas id="cv" aria-label="Koukkukone: koura, palkinnot ja pudotuskuilu"></canvas>
+<main id="app">
+<h1>Dinokoura</h1>
+<div id="top"><div><ul id="tries" aria-hidden="true"></ul><p id="count"></p></div><div class="menu"><button class="btn" id="bcol" aria-label="Kokoelma"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5c3.6 0 6.5 5.200 6.500 9.500a6.500 6.500 0 0 1-13 0c0-4.300 2.900-9.500 6.500-9.500z"/><path d="M6 12.500l3 2 3-2.500 3 2.500 3-2"/></svg></button><button class="btn" id="bset" aria-label="Asetukset"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h7M17 7h3M4 17h3M13 17h7"/><circle cx="14" cy="7" r="2.600"/><circle cx="10" cy="17" r="2.600"/></svg></button><button class="btn" id="bsnd" aria-pressed="true" aria-label="Ääni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path fill="currentColor" d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="w" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/><path class="x" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button></div></div>
+<p id="msg" aria-live="polite">Ladataan kaappia…</p>
+<div id="stage"></div>
+<div id="view"><span>Etu</span><span>Taka</span></div>
+<div id="pads"></div>
+</main>
+<div id="turn">Käännä puhelin pystyyn</div>
+<dialog id="dset" aria-labelledby="t1"><h2 id="t1">Mitä nostetaan?</h2>
+<p>Vie koura palkinnon päälle ja nosta se kuiluun. Kymmenen yritystä.</p>
+<fieldset><legend>Kaappi</legend><div class="opts"><label><input type="radio" name="machine" value="dinos" id="m1"><span>Dinosaurukset</span></label><label><input type="radio" name="machine" value="fossils" id="m2"><span>Munat ja fossiilit</span></label></div></fieldset>
+<fieldset><legend>Vaikeus</legend><div class="opts"><label><input type="radio" name="level" value="easy" id="l1"><span>Helppo</span></label><label><input type="radio" name="level" value="normal" id="l2"><span>Normaali</span></label><label><input type="radio" name="level" value="hard" id="l3"><span>Vaikea</span></label></div></fieldset>
+<fieldset><legend>Ohjaus</legend><div class="opts"><label><input type="radio" name="ctrl" value="two" id="c1"><span>Kaksi nappia</span></label><label><input type="radio" name="ctrl" value="free" id="c2"><span>Vapaa ohjaus</span></label></div></fieldset>
+<p id="best"></p>
+<div class="row"><button class="btn main" id="go">Aloita peli</button><button class="btn" id="daily">Päivän kone</button><button class="btn" id="cont">Jatka peliä</button></div></dialog>
+<dialog id="dend" aria-labelledby="t2"><h2 id="t2"></h2><p id="endp"></p><div class="won" id="endw"></div><div class="row"><button class="btn main" id="again">Uusi peli</button><button class="btn" id="chg">Asetukset</button></div></dialog>
+<dialog id="dcol" aria-labelledby="t3"><h2 id="t3" tabindex="-1" autofocus>Kokoelma</h2><p id="colp"></p><ul class="set" id="s1"></ul><ul class="set" id="s2"></ul><div class="row"><button class="btn main" id="cclose">Takaisin peliin</button></div></dialog>
+<script src="https://cdn.jsdelivr.net/npm/three@0.159.0/build/three.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/cannon.js/0.6.2/cannon.min.js"></script>
+<script src="toys.js"></script><script src="game.js"></script>
+</body></html>
