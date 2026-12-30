@@ -1,14 +1,19 @@
-// Dinokoura 3-vuotiaalle: kosketa dinoa, ja koura hakee sen. Peliä ei voi hävitä.
+// Dinokoura 3-vuotiaalle: vedä koura sormella dinon päälle ja nosta sormi. Ohi voi mennä, mutta hävitä ei voi.
 (() => {
 'use strict';
 const $ = i => document.getElementById(i), T = window.THREE;
 const fail = t => { const e = document.createElement('p'); e.id = 'err'; e.textContent = t; document.body.append(e); };
 if (!T) return fail('Peliä ei saatu ladattua. Tarkista verkkoyhteys ja lataa sivu uudelleen.');
-const STEP = 1.25, HOLE = { x: -1.3, z: .6 }, HOME = { x: -2.15, z: 1.4 }, TOP = 4.5, SIZE = 1.2, LIFT = 1.3;
+const STEP = .75, ROW = -1.1, HOLE = { x: -1.3, z: .6 }, HOME = { x: -2.15, z: 1.4 }, TOP = 4.5, SIZE = 1.25, LIFT = 1.38;
 const HUB = .2, OPEN = .6, SHUT = .27, ELB = [.42, -.78], TIP = [-.13, -1.52];
-const SPOTS = [[-1.95, STEP, -1.15], [0, STEP, -1.15], [1.95, STEP, -1.15], [.2, 0, .95], [2, 0, .95]];
-const claw = { x: HOME.x, z: HOME.z, y: TOP, vx: 0, vz: 0, ang: OPEN, sx: 0, sz: 0, svx: 0, svz: 0 };
-let toys = [], phase = 'intro', timer = 0, target = null, held = null, star = null, finger = null, still = 0, idle = 0, round = 0;
+const SPOTS = [-2.25, -.75, .75, 2.25];
+const claw = { x: 0, z: ROW, y: TOP, vx: 0, vz: 0, ang: OPEN, sx: 0, sz: 0, svx: 0, svz: 0 };
+let toys = [], phase = 'intro', timer = 0, target = null, held = null, star = null, finger = null, fx = 0, idle = 0, round = 0, sway = 0, swayT = 0, under = null, result = '', demo = 0;
+/* Vaikeus säätyy itsestään: skill kasvaa osumista ja laskee hudeista. Kahden hudin jälkeen peli auttaa. */
+let skill = 0, misses = 0; try { skill = Math.max(0, Math.min(1, +localStorage.getItem('dinokoura.skill') || 0) - .2); } catch {}
+const zone = () => misses >= 2 ? .6 : .42 - .15 * skill; // näin läheltä dinon keskikohtaa ote pitää
+const EDGE = .22;                                        // tämän verran ulompaa ote lipsuu
+const learn = ok => { skill = Math.max(0, Math.min(1, skill + (ok ? .07 : -.06))); misses = ok ? 0 : misses + 1; try { localStorage.setItem('dinokoura.skill', skill.toFixed(2)); } catch {} };
 
 /* ---------- Ääni ja puhe ---------- */
 let ac, hum, spoke;
@@ -17,6 +22,7 @@ const tone = (f, d = .12, t = 0, type = 'triangle', v = .14, f2) => { if (!ac) r
 const motor = v => { if (!ac) return; if (!hum) { const o = ac.createOscillator(), f = ac.createBiquadFilter(); hum = { o, g: ac.createGain() }; o.type = 'sawtooth'; f.type = 'lowpass'; f.frequency.value = 420; hum.g.gain.value = 0; o.connect(f).connect(hum.g).connect(ac.destination); o.start(); } hum.g.gain.setTargetAtTime(v * .05, ac.currentTime, .05); hum.o.frequency.setTargetAtTime(62 + v * 40, ac.currentTime, .06); };
 const VOICE = { trex: 95, kultarex: 95, triceratops: 130, stegosaurus: 150, brachiosaurus: 80, ankylosaurus: 115, parasaurolophus: 260, velociraptor: 340, pteranodon: 480 };
 const roar = (id, v = 1) => { if (!ac) return; const s = ac.currentTime, f = VOICE[id], d = v < 1 ? .28 : .75, o = ac.createOscillator(), l = ac.createOscillator(), lg = ac.createGain(), bp = ac.createBiquadFilter(), g = ac.createGain(); o.type = 'sawtooth'; o.frequency.setValueAtTime(f * .8, s); o.frequency.linearRampToValueAtTime(f * 1.5, s + d * .3); o.frequency.exponentialRampToValueAtTime(f * .7, s + d); l.frequency.value = 26; lg.gain.value = f * .12; l.connect(lg).connect(o.frequency); bp.type = 'lowpass'; bp.frequency.setValueAtTime(f * 3, s); bp.frequency.linearRampToValueAtTime(f * 8, s + d * .3); bp.frequency.linearRampToValueAtTime(f * 2, s + d); g.gain.setValueAtTime(.001, s); g.gain.linearRampToValueAtTime(.2 * v, s + .06); g.gain.exponentialRampToValueAtTime(.001, s + d); o.connect(bp).connect(g).connect(ac.destination); o.start(s); l.start(s); o.stop(s + d); l.stop(s + d); };
+const giggle = (f = 520) => [0, 1, 2, 3].forEach(i => tone(f * (1 + (i % 2) * .18), .09, i * .11, 'triangle', .1, f * .8));
 const say = t => { try { const v = speechSynthesis.getVoices(), fi = v.find(x => /^fi/i.test(x.lang)); if (v.length && !fi) return; const u = new SpeechSynthesisUtterance(t); u.lang = 'fi-FI'; if (fi) u.voice = fi; u.rate = .85; u.pitch = 1.15; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch {} };
 try { speechSynthesis.getVoices(); } catch {}
 const buzz = p => { try { navigator.userActivation?.hasBeenActive && navigator.vibrate?.(p); } catch {} };
@@ -85,6 +91,7 @@ const bar = (a, b, r) => { const d = Math.hypot(b[0] - a[0], b[1] - a[1]), m = n
 const AZ = [90, 210, 330].map(d => d * Math.PI / 180);
 const fingers = AZ.map(a => { const o = new T.Group(), f = new T.Group(); o.rotation.y = -a; f.position.x = HUB; f.add(bar([0, 0], ELB, .055), bar(ELB, [TIP[0] * .7 + ELB[0] * .3, TIP[1] * .7 + ELB[1] * .3], .07)); const j = new T.Mesh(new T.SphereGeometry(.1, 12, 10), lava); j.position.set(...ELB, 0); f.add(j); const t = new T.Mesh(new T.ConeGeometry(.1, .5, 12), white); t.position.set(TIP[0] * .72 + ELB[0] * .28 - .02, TIP[1] * .8 + ELB[1] * .2, 0); t.rotation.z = Math.atan2(TIP[1] - ELB[1], TIP[0] - ELB[0]) - Math.PI / 2; t.castShadow = true; f.add(t); o.add(f); head.add(o); return f; });
 const ring = new T.Mesh(new T.RingGeometry(.72, .9, 40), new T.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: .95, depthWrite: false })); ring.rotation.x = -Math.PI / 2; ring.visible = false; scene.add(ring);
+const beam = new T.Mesh(new T.CylinderGeometry(.16, 1, 1, 32, 1, true), new T.MeshBasicMaterial({ color: '#fff3b0', transparent: true, opacity: .3, depthWrite: false, side: T.DoubleSide })); beam.visible = false; scene.add(beam);
 
 { // Maisema: saniaispuita ja jalanjälkiä
   const r = rnd(7), leaf = (x, y, L, n) => { let p = ''; for (let i = 0; i < n; i++) { const a = -Math.PI * (.02 + .96 * i / (n - 1)), ex = x + Math.cos(a) * L, ey = y + Math.sin(a) * L * .55 + L * .32, cx = x + Math.cos(a) * L * .6, cy = y + Math.sin(a) * L * .85 - L * .12; p += `M${x} ${y}Q${cx} ${cy - L * .1} ${ex} ${ey}Q${cx} ${cy + L * .2} ${x} ${y}z`; } return p; };
@@ -94,33 +101,32 @@ const ring = new T.Mesh(new T.RingGeometry(.72, .9, 40), new T.MeshBasicMaterial
 }
 
 
-/* ---------- Kierros: viisi dinoa, viisi varjokuvaa ---------- */
+/* ---------- Kierros: neljä dinoa, neljä varjokuvaa ---------- */
 const TURN = { triceratops: -.6, stegosaurus: -.75, brachiosaurus: -.7, ankylosaurus: -.7 };
 const thumbs = {};
 { const r = new T.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true }); r.setSize(200, 200, false); const s = new T.Scene(), c = new T.PerspectiveCamera(24, 1, .1, 20); s.add(new T.HemisphereLight('#fff', '#a88', 2.4)); const l = new T.DirectionalLight('#fff', 2); l.position.set(2, 4, 4); s.add(l);
   for (const id of TOYS.ids) { const m = TOYS.all[id].make(); m.rotation.y = TURN[id] || -.25; const b = new T.Box3().setFromObject(m), q = b.getCenter(new T.Vector3()), z = b.getSize(new T.Vector3()).length(); c.position.set(q.x, q.y + z * .3, q.z + z * 1.95); c.lookAt(q); s.add(m); r.render(s, c); thumbs[id] = r.domElement.toDataURL(); s.remove(m); } r.dispose(); r.forceContextLoss(); }
 const shuffle = a => a.map(x => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map(p => p[1]);
 function newRound() {
-  toys.forEach(t => scene.remove(t.m)); const ids = shuffle(TOYS.ids.filter(i => i !== 'kultarex')).slice(0, 5); if (round++ % 3 === 2) ids[0] = 'kultarex';
-  toys = shuffle(ids).map((id, i) => { const m = TOYS.all[id].make(); m.scale.setScalar(SIZE); m.rotation.y = TURN[id] || 0; const low = -new T.Box3().setFromObject(m).min.y, [x, y, z] = SPOTS[i]; scene.add(m); return { id, m, x, y: y + low, z, floor: y, ry: TURN[id] || 0, hop: 0, born: -.35 - i * .22, state: 'born', low }; });
+  toys.forEach(t => scene.remove(t.m)); const ids = shuffle(TOYS.ids.filter(i => i !== 'kultarex')).slice(0, 4); if (round++ % 3 === 2) ids[0] = 'kultarex';
+  toys = shuffle(ids).map((id, i) => { const m = TOYS.all[id].make(); m.scale.setScalar(SIZE); m.rotation.y = TURN[id] || 0; const low = -new T.Box3().setFromObject(m).min.y, x = SPOTS[i], y = STEP, z = ROW; scene.add(m); return { id, m, x, y: y + low, z, floor: y, push: 0, ry: TURN[id] || 0, hop: 0, born: -.35 - i * .22, state: 'born', low }; });
   $('slots').innerHTML = ids.map(i => `<li data-id="${i}"><img src="${thumbs[i]}" alt="" draggable="false"></li>`).join(''); slotIds = ids; phase = 'intro'; timer = 0; held = star = target = null; idle = 0;
 }
 let slotIds = [];
 const free = () => toys.filter(t => t.state === 'sit');
 const hop = t => { if (t.hop <= 0) { t.hop = 1; roar(t.id, .45); } };
 
-/* ---------- Kosketus: mikä tahansa kohta ruudulla valitsee lähimmän dinon ---------- */
+/* ---------- Ohjaus: koura seuraa sormea sivusuunnassa, sormen nosto pudottaa kouran ---------- */
 const pv = new T.Vector3(), scr = (x, y, z) => { pv.set(x, y, z).project(cam); return [(pv.x + 1) / 2 * innerWidth, (1 - pv.y) / 2 * innerHeight]; };
-function near(px, py) {
-  const el = document.elementFromPoint(px, py)?.closest?.('#slots li'), s = el && free().find(t => t.id === el.dataset.id); if (s) return s;
-  let b = null, bd = 1e9; for (const t of free()) { const [x, y] = scr(t.x, t.y, t.z), d = Math.hypot(px - x, py - y); if (d < bd) { bd = d; b = t; } } return b;
-}
-const aim = e => { const t = near(e.clientX, e.clientY); if (!t) return; if (e.type === 'pointerdown' && target) return hop(t); if (phase === 'ready' || phase === 'intro') { if (t !== target) { target = t; still = 0; hop(t); buzz(12); } } else if (e.type === 'pointerdown') hop(t); };
-addEventListener('pointerdown', e => { wake(); idle = 0; finger = e.pointerId; if (phase === 'show' && timer > 2.3) { timer = 9; return; } if (e.target.closest?.('#err')) return; aim(e); });
-addEventListener('pointermove', e => { if (e.pointerId === finger && (phase === 'ready' || phase === 'intro')) aim(e); });
-const up = e => { wake(); if (e.pointerId === finger) finger = null; }; addEventListener('pointerup', up); addEventListener('pointercancel', up); addEventListener('click', wake);
+const LIM = 2.45, clampX = x => Math.max(-LIM, Math.min(LIM, x));
+const rowX = px => { const a = scr(-1, 2, ROW)[0], b = scr(1, 2, ROW)[0]; return clampX((px - a) / (b - a) * 2 - 1); };
+const nearest = () => free().reduce((b, t) => !b || Math.abs(t.x + sway - claw.x) < Math.abs(b.x + sway - claw.x) ? t : b, null);
+const letGo = () => { if (phase === 'ready' && claw.z === ROW) go('brake'); };
+addEventListener('pointerdown', e => { wake(); idle = 0; demo = 0; if (phase === 'show' && timer > 2.3) { timer = 9; return; } finger = e.pointerId; fx = rowX(e.clientX); buzz(10); });
+addEventListener('pointermove', e => { if (e.pointerId === finger) { fx = rowX(e.clientX); idle = 0; } });
+const up = e => { wake(); if (e.pointerId === finger) { finger = null; if (e.type === 'pointerup') letGo(); } }; addEventListener('pointerup', up); addEventListener('pointercancel', up); addEventListener('click', wake);
 for (const n of ['contextmenu', 'gesturestart', 'dblclick', 'touchmove']) document.addEventListener(n, e => e.preventDefault(), { passive: false });
-addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter') && phase === 'ready' && !target && !e.repeat) { wake(); target = free()[0]; hop(target); } });
+addEventListener('keydown', e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { wake(); demo = idle = 0; finger = 'key'; fx = clampX(claw.x + d * .5); } else if (e.key === ' ' && !e.repeat) { wake(); finger = null; letGo(); } });
 
 /* ---------- Pelin kulku ---------- */
 const go = p => { phase = p; timer = 0; };
@@ -129,21 +135,37 @@ function glide(tx, tz, dt) {
   const f = (p, v, t) => { const d = t - p, w = Math.sign(d) * Math.min(2.7, Math.sqrt(9 * Math.abs(d))); v = toward(v, w, 7 * dt); if (Math.abs(d) < .03) return [t, 0]; return [p + v * dt, v]; };
   const ox = claw.vx, oz = claw.vz; [claw.x, claw.vx] = f(claw.x, claw.vx, tx); [claw.z, claw.vz] = f(claw.z, claw.vz, tz); claw.svx -= (claw.vx - ox) * .3; claw.svz -= (claw.vz - oz) * .3; return claw.x === tx && claw.z === tz;
 }
+let downY = 0, demoX = 0;
+// Mihin koura osui: keskelle (good), reunaan (slip) vai ohi (miss)
+function judge() {
+  const n = nearest(), d = n ? Math.abs(n.x + sway - claw.x) : 9, z = zone(); target = null; result = 'miss';
+  if (d < z || (misses >= 3 && d < misses * .9 - 1.6)) { target = n; result = 'good'; } else if (d < z + EDGE) { target = n; result = 'slip'; }
+  downY = target ? n.y + LIFT : d < 1.15 ? n.y + LIFT + .3 : STEP + 1.75; go('down'); tone(420, .5, 0, 'sine', .1, 180);
+}
 function step(dt) {
   timer += dt; claw.svx += (-26 * claw.sx - 3 * claw.svx) * dt; claw.svz += (-26 * claw.sz - 3 * claw.svz) * dt; claw.sx += claw.svx * dt; claw.sz += claw.svz * dt;
+  // Taitavalle pelaajalle rivi keinuu hitaasti; se pysähtyy, kun sormi nousee
+  const amp = misses >= 2 ? 0 : Math.max(0, skill - .4) * .5; if (phase === 'ready') { swayT += dt; sway += (Math.sin(swayT * 1.1) * amp - sway) * Math.min(1, dt * 3); }
+  if (phase === 'ready' || phase === 'brake') { const n = nearest(), u = n && claw.z === ROW && Math.abs(n.x + sway - claw.x) < zone() ? n : null; if (u !== under) { under = u; if (u && finger !== null) { tone(660, .08, 0, 'sine', .08); buzz(8); } } } else under = null;
   if (phase === 'intro') { if (toys.every(t => t.state === 'sit')) go('ready'); }
-  else if (phase === 'ready') { idle += dt; if (target) { still += dt; const there = glide(target.x, target.z, dt); if (there && (finger === null || still > 1.1) && Math.hypot(claw.sx, claw.sz) < .08) { go('down'); tone(420, .5, 0, 'sine', .1, 180); } } }
-  else if (phase === 'down') { const y = target.y + LIFT; claw.y = Math.max(y, claw.y - 2.6 * dt); if (claw.y === y) go('close'); }
-  else if (phase === 'close') { claw.ang = Math.max(SHUT, claw.ang - 1.1 * dt); if (timer > .4) { held = target; held.state = 'held'; go('up'); tone(300, .12, 0, 'square', .06); buzz(25); roar(held.id, .5); } }
-  else if (phase === 'up') { claw.y = Math.min(TOP, claw.y + Math.min(2.4, .5 + timer * 4) * dt); if (claw.y === TOP) go('carry'); }
+  else if (phase === 'ready') { idle += dt; const wait = round === 1 && toys.length === 4 && !misses ? .7 : 5; if (finger === null && idle > wait) { demo += dt; const t = free()[Math.floor(demo / 3) % free().length], u = Math.min(1, Math.max(0, (demo % 3 - .4) / 1.3)); if (demo % 3 < dt) demoX = claw.x; fx = demoX + (t.x + sway - demoX) * u * u * (3 - 2 * u); } glide(finger === null && !demo ? claw.x : fx, ROW, dt); }
+  else if (phase === 'brake') { claw.vx = toward(claw.vx, 0, (skill > .5 ? 14 : 26) * dt); claw.x = clampX(claw.x + claw.vx * dt); if (!claw.vx) judge(); }
+  else if (phase === 'down') { claw.y = Math.max(downY, claw.y - 2.9 * dt); if (target && result === 'good') claw.x += (target.x + sway - claw.x) * Math.min(1, dt * 4); if (claw.y === downY) go('close'); }
+  else if (phase === 'close') { claw.ang = Math.max(result === 'miss' ? .05 : SHUT, claw.ang - 1.3 * dt); if (timer > .42) { tone(300, .12, 0, 'square', .06); if (result !== 'miss') { held = target; held.state = 'held'; held.off = held.x + sway - claw.x; roar(held.id, .5); buzz(25); } go('up'); } }
+  else if (phase === 'up') { claw.y = Math.min(TOP, claw.y + Math.min(2.4, .5 + timer * 4) * dt);
+    if (result === 'slip' && held && claw.y > downY + .75) { held.state = 'slip'; held.vy = 0; held.fy = held.m.position.y; held.sx = held.m.position.x; held = null; tone(520, .4, 0, 'sine', .12, 170); buzz(40); }
+    if (!held) claw.ang = Math.min(OPEN, claw.ang + 1.6 * dt); if (claw.y === TOP && (held || timer > .9)) { if (held) go('carry'); else if (!toys.some(t => t.state === 'slip')) { if (result === 'miss') { free().forEach((t, i) => setTimeout(() => { t.hop = .6; }, i * 90)); giggle(); } learn(false); target = null; idle = 0; go('ready'); } } }
   else if (phase === 'carry') { if (glide(claw.z > .2 ? HOME.x : claw.x, HOME.z, dt) && claw.x === HOME.x && timer > .3) { go('open'); held.state = 'fall'; held.vy = 0; star = held; held = null; tone(620, .5, 0, 'sine', .12, 140); } }
-  else if (phase === 'open') { claw.ang = Math.min(OPEN, claw.ang + 2.4 * dt); if (star.state === 'landed' && timer > .75) { go('show'); star.from = star.m.position.clone(); star.state = 'star'; $('name').textContent = TOYS.all[star.id].name; $('name').className = 'on'; jingle(); burst(0, 2.6, 5, 40); buzz([40, 50, 90]); setTimeout(() => roar(star?.id || 'trex'), 380); const n = TOYS.all[star.id].say; setTimeout(() => say(n), 1150); } }
+  else if (phase === 'open') { claw.ang = Math.min(OPEN, claw.ang + 2.4 * dt); if (star.state === 'landed' && timer > .75) { go('show'); star.from = star.m.position.clone(); star.state = 'star'; learn(true); $('name').textContent = TOYS.all[star.id].name; $('name').className = 'on'; jingle(); burst(0, 2.6, 5, 40); buzz([40, 50, 90]); setTimeout(() => roar(star?.id || 'trex'), 380); const n = TOYS.all[star.id].say; setTimeout(() => say(n), 1150); } }
   else if (phase === 'show') { if (timer > 3) { go('slot'); star.from = star.m.position.clone(); star.s0 = star.m.scale.x; $('name').className = ''; } }
-  else if (phase === 'slot') { if (timer > .6) { $('slots').children[slotIds.indexOf(star.id)].className = 'got'; tone(880, .2); tone(1320, .3, .08); scene.remove(star.m); toys = toys.filter(t => t !== star); star = target = null; idle = 0; if (toys.length) go('ready'); else { go('party'); $('slots').className = 'party'; fanfare(); } } }
+  else if (phase === 'slot') { if (timer > .6) { $('slots').children[slotIds.indexOf(star.id)].className = 'got'; tone(880, .2); tone(1320, .3, .08); scene.remove(star.m); toys = toys.filter(t => t !== star); star = target = null; idle = 0; demo = 0; if (toys.length) go('ready'); else { go('party'); $('slots').className = 'party'; fanfare(); } } }
   else if (phase === 'party') { if (Math.random() < dt * 5) burst((Math.random() - .5) * 5, 1 + Math.random() * 4, 4, 14); if (timer > 3.4) { $('slots').className = ''; newRound(); } }
   for (const t of toys) {
     if (t.state === 'born') { t.born += dt; t.h = t.born < 0 ? 9 : 5.2 * Math.max(0, 1 - (t.born / .45) ** 2); if (t.born > .45) { t.state = 'sit'; t.hop = .45; tone(170 + Math.random() * 60, .12, 0, 'sine', .14, 90); } }
     if (t.hop > 0) t.hop -= dt * 2.1;
+    // Viereiset dinot väistävät laskeutuvaa kouraa
+    const dx = t.x + sway - claw.x, near = ['down', 'close', 'up'].includes(phase) && t !== target && claw.y < 3.9 && Math.abs(dx) < 1.15; t.push += ((near ? Math.sign(dx) * (1.15 - Math.abs(dx)) * .55 : 0) - t.push) * Math.min(1, dt * 7);
+    if (t.state === 'slip') { t.vy -= 13 * dt; t.fy += t.vy * dt; if (t.fy <= t.y) { t.fy = t.y; if (t.vy < -1.6) { t.vy *= -.4; tone(150, .14, 0, 'sine', .18, 80); } else { t.state = 'sit'; t.hop = .6; giggle(VOICE[t.id] * 2.2 + 200); } } }
     if (t.state === 'fall') { t.vy -= 13 * dt; t.fy = (t.fy ?? t.m.position.y) + t.vy * dt; const fl = -2.5 + t.low; if (t.fy < fl) { t.fy = fl; if (t.vy < -2) { t.vy *= -.35; tone(130, .15, 0, 'sine', .2, 70); } else t.vy = 0; if (Math.abs(t.vy) < 1.8) t.state = 'landed'; } }
   }
 }
@@ -166,14 +188,16 @@ function draw(dt) {
   head.position.set(h.x, h.y, h.z); fingers.forEach(f => f.rotation.z = claw.ang); rail.position.x = cart.position.x = claw.x; cart.position.z = claw.z;
   const a = new T.Vector3(claw.x, 5.2, claw.z), d = new T.Vector3(h.x, h.y + .3, h.z).sub(a); cable.position.copy(a).addScaledVector(d, .5); cable.scale.y = d.length(); cable.quaternion.setFromUnitVectors(UP, d.normalize());
   toys.forEach((t, i) => { const m = t.m, u = Math.max(0, t.hop), j = calm ? 0 : Math.abs(Math.sin(u * Math.PI * 2)) * .28 * (u > 0 ? 1 : 0), b = calm ? 0 : Math.sin(clock * 2.2 + i * 1.7) * .018;
-    if (t.state === 'born' || t.state === 'sit') { m.visible = t.state === 'sit' || t.born > 0; m.position.set(t.x, t.y + (t.state === 'born' ? t.h : j + b * t.low), t.z); m.scale.set(SIZE * (1 - b * .5), SIZE * (1 + b), SIZE * (1 - b * .5)); m.rotation.set(0, t.ry + (u > 0 && !calm ? Math.sin(u * 18) * .16 : 0), 0); }
-    else if (t.state === 'held') { m.position.set(h.x, h.y - LIFT, h.z); m.rotation.set(-claw.svz * .12, t.ry, claw.svx * .12 + (calm ? 0 : Math.sin(clock * 9) * .05)); }
+    if (t.state === 'born' || t.state === 'sit') { m.visible = t.state === 'sit' || t.born > 0; m.position.set(t.x + sway + t.push, t.y + (t.state === 'born' ? t.h : j + b * t.low), t.z); m.scale.set(SIZE * (1 - b * .5), SIZE * (1 + b), SIZE * (1 - b * .5)); m.rotation.set(0, t.ry + (!calm && (u > 0 || t === under) ? Math.sin(u > 0 ? u * 18 : clock * 11) * .13 : 0), -t.push * .5); }
+    else if (t.state === 'slip') { const k = Math.min(1, 1 - (t.fy - t.y) / .8); m.position.set(t.sx + (t.x + sway - t.sx) * Math.max(0, k), t.fy, t.z); m.rotation.set(0, t.ry, calm ? 0 : (t.fy - t.y) * .3); }
+    else if (t.state === 'held') { t.off *= result === 'good' ? .94 : 1; m.position.set(h.x + t.off, h.y - LIFT, h.z); m.rotation.set(-claw.svz * .12, t.ry, claw.svx * .12 - t.off * (claw.y - downY) * 1.1 + (calm ? 0 : Math.sin(clock * 9) * .05)); }
     else if (t.state === 'fall' || t.state === 'landed') { m.position.y = t.fy ?? m.position.y; m.rotation.x = m.rotation.z = 0; }
     else if (t === star && phase === 'show') { const k = ease(Math.min(1, timer / .7)); m.position.lerpVectors(t.from, showAt, k); m.position.y += Math.sin(k * Math.PI) * .6 + (calm ? 0 : Math.abs(Math.sin(timer * 4)) * .14 * k); m.scale.setScalar(SIZE + (showS - SIZE) * k); m.rotation.set(.12, t.ry * (1 - k) + (TURN[t.id] || 0) * k * .7 + (calm ? 0 : k * Math.PI * 2 + Math.sin(timer * 3) * .22), 0); }
     else if (t === star && phase === 'slot') { const k = Math.min(1, timer / .55), r = $('slots').children[slotIds.indexOf(t.id)].getBoundingClientRect(), q = world(r.left + r.width / 2, r.top + r.height / 2, cam.position.distanceTo(t.from)); m.position.lerpVectors(t.from, q, k * k); m.scale.setScalar(t.s0 * (1 - k * .72)); } });
-  ring.visible = !!target && ['ready', 'down', 'close'].includes(phase); if (ring.visible) { ring.position.set(target.x, target.floor + .05, target.z); ring.scale.setScalar(1 + (calm ? 0 : Math.sin(clock * 8) * .06)); }
-  // Vihjekäsi näyttää, mitä tehdä, kun mitään ei tapahdu
-  const hint = phase === 'ready' && !target && idle > (round === 1 && toys.length === 5 ? .8 : 4.5), hand = $('hand'); if (hint) { const t = free().at(-1); if (t) { const [x, y] = scr(t.x, t.y, t.z); hand.style.transform = `translate(${x}px,${y}px)`; } } hand.className = hint ? 'on' : '';
+  // Valokeila on juuri niin leveä kuin osuma-alue, joten sen näkee suoraan
+  const lit = ['ready', 'brake'].includes(phase) && Math.abs(claw.z - ROW) < .3; beam.visible = ring.visible = lit; if (lit) { const z = zone(), top = h.y - .2; beam.position.set(claw.x, (top + STEP) / 2, ROW); beam.scale.set(z + .12, top - STEP, z + .12); beam.material.opacity = under ? .68 : .42; ring.position.set(claw.x, STEP + .05, ROW); ring.scale.setScalar((z + .12) / .9); ring.material.color.set(under ? '#ffc53d' : '#ffffff'); }
+  // Vihjekäsi näyttää vedon ja sormen noston, kun mitään ei tapahdu
+  const hand = $('hand'), show = phase === 'ready' && demo > 0 && finger === null; if (show) { const [x, y] = scr(claw.x, 1.1, ROW + .8), u = demo % 3, l = u > 2.1 ? Math.min(1, (u - 2.1) / .3) : 0; hand.style.transform = `translate(${x}px,${y + l * 34}px) scale(${1 + l * .16})`; hand.style.opacity = u < .15 || u > 2.75 ? 0 : 1; } else hand.style.opacity = 0;
   for (const m of bits.slice()) { m.l -= dt; m.v[1] -= 9 * dt; m.position.x += m.v[0] * dt; m.position.y += m.v[1] * dt; m.position.z += m.v[2] * dt; m.scale.setScalar(Math.max(.01, Math.min(1, m.l))); if (m.l <= 0) { scene.remove(m); bits.splice(bits.indexOf(m), 1); } }
   motor(['down', 'up'].includes(phase) ? .7 : Math.min(1, Math.hypot(claw.vx, claw.vz) / 2.7)); R.shadowMap.needsUpdate = true; R.render(scene, cam);
 }
@@ -184,5 +208,5 @@ function frame(t) {
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) { try { speechSynthesis.cancel(); ac?.suspend(); } catch {} } else ac?.resume(); });
 newRound(); requestAnimationFrame(frame);
-window.dinokoura = { step, get s() { return { phase, left: toys.length, target: target?.id, round, spots: free().map(t => [t.id, ...scr(t.x, t.y, t.z)]) }; } };
+window.dinokoura = { step, scr, set skill(v) { skill = v; misses = 0; }, get s() { return { phase, left: toys.length, target: target?.id, round, result, skill, misses, zone: zone(), sway, cx: claw.x, cz: claw.z, spots: free().map(t => [t.id, t.x + sway, ...scr(t.x + sway, t.y, t.z)]) }; } };
 })();
